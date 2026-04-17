@@ -1,0 +1,110 @@
+services:
+  # Redis Cache Service
+  redis:
+    image: redis:latest
+    container_name: redis-cache
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Express Backend Service
+  express-server:
+    build:
+      context: .
+      dockerfile: apps/express-server/Dockerfile
+    container_name: express-backend
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - GEMINI_API_KEY
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+    volumes:
+      - ./apps/express-server/src:/app/src
+    restart: unless-stopped
+
+  # Frontend Service (Vite Dev Server)
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+    container_name: frontend-app
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_BACKEND_URL=http://express-server:3000
+    depends_on:
+      - express-server
+    networks:
+      - app-network
+    volumes:
+      - ./apps/frontend/src:/app/src
+    restart: unless-stopped
+
+  # WebSocket Server
+  websocket-server:
+    image: node:18-alpine
+    container_name: websocket-server
+    working_dir: /app
+    volumes:
+      - ./apps/websocket-server:/app
+    ports:
+      - "5000:5000"
+    environment:
+      - NODE_ENV=development
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+    command: sh -c "npm install && npm run dev"
+    restart: unless-stopped
+
+  # Code Execution Worker
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    container_name: code-worker
+    environment:
+      - NODE_ENV=development
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+    volumes:
+      - ./apps/worker/src:/app/src
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker_tmp_data:/app/tmp
+    restart: unless-stopped
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  redis_data:
+    driver: local
+  worker_tmp_data:
+    name: worker_tmp_data
+    driver: local
